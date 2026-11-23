@@ -3,6 +3,16 @@
 
 use crate::rpc::RpcError;
 use ghostty_vt::Terminal as Screen;
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, JsonSchema, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Layout {
+    #[default]
+    UsQwerty,
+    UsDvorak,
+}
 
 /// GhosttyKey values (vendor/ghostty key/event.h), checked by the tests below.
 fn key_code(name: &str) -> Option<(i32, char)> {
@@ -44,6 +54,120 @@ fn key_code(name: &str) -> Option<(i32, char)> {
     })
 }
 
+/// Encodes a Unicode character event using the layout selected by the caller.
+pub fn encode_report_all(screen: &Screen, spec: &str, layout: Layout, explicit: bool) -> Result<Vec<u8>, RpcError> {
+    let bad = || RpcError::invalid_params(format!("unknown key {spec:?} (use one Unicode character or a named key)"));
+    let (modifiers, name) = split_report_all_spec(spec).ok_or_else(bad)?;
+    let mut mods = 0u16;
+    for modifier in modifiers.split('+').filter(|m| !m.is_empty()) {
+        mods |= match modifier.to_ascii_lowercase().as_str() {
+            "shift" => 1,
+            "ctrl" | "control" => 2,
+            "alt" | "meta" | "opt" => 4,
+            "super" | "cmd" => 8,
+            _ => return Err(bad()),
+        };
+    }
+    let lower = name.to_ascii_lowercase();
+    if name.chars().count() != 1
+        && let Some((code, ch)) = key_code(&lower)
+    {
+        let text = match ch {
+            '\0' => String::new(),
+            c if mods & 1 != 0 => shifted(c).to_string(),
+            c => c.to_string(),
+        };
+        let bytes = screen.encode_key(code, mods, if mods & 6 != 0 { "" } else { &text }, ch as u32);
+        return if bytes.is_empty() { Err(bad()) } else { Ok(bytes) };
+    }
+    let mut chars = name.chars();
+    let ch = chars.next().filter(|_| chars.next().is_none()).ok_or_else(bad)?;
+    if ch.is_control() {
+        return Err(bad());
+    }
+    let (code, unshifted, inferred_shift) =
+        if explicit { (0, ch as u32, false) } else { map_character(layout, ch).unwrap_or((0, ch as u32, false)) };
+    if inferred_shift {
+        mods |= 1;
+    }
+    let text = if !explicit && mods & 1 != 0 { char::from_u32(unshifted).map_or(ch, shifted) } else { ch }.to_string();
+    let bytes = screen.encode_key(code, mods, if mods & 6 != 0 { "" } else { &text }, unshifted);
+    if bytes.is_empty() { Err(bad()) } else { Ok(bytes) }
+}
+
+fn split_report_all_spec(spec: &str) -> Option<(&str, &str)> {
+    let (mods, name) = if spec == "+" {
+        ("", "+")
+    } else if let Some(prefix) = spec.strip_suffix("++") {
+        if prefix.is_empty() || prefix.ends_with('+') {
+            return None;
+        }
+        (prefix, "+")
+    } else if let Some((mods, name)) = spec.rsplit_once('+') {
+        if mods.is_empty() || name.is_empty() {
+            return None;
+        }
+        (mods, name)
+    } else {
+        ("", spec)
+    };
+    (!name.is_empty() && (mods.is_empty() || !mods.split('+').any(str::is_empty))).then_some((mods, name))
+}
+
+fn shifted(c: char) -> char {
+    match c {
+        'a'..='z' => c.to_ascii_uppercase(),
+        '1'..='9' => ['!', '@', '#', '$', '%', '^', '&', '*', '('][(c as u8 - b'1') as usize],
+        '0' => ')',
+        '`' => '~',
+        '-' => '_',
+        '=' => '+',
+        '[' => '{',
+        ']' => '}',
+        '\\' => '|',
+        ';' => ':',
+        '\'' => '"',
+        ',' => '<',
+        '.' => '>',
+        '/' => '?',
+        c => c,
+    }
+}
+
+const LAYOUT_ROWS: [(&str, &str); 4] = [
+    ("`1234567890-=", "`1234567890[]"),
+    ("qwertyuiop[]\\", "',.pyfgcrl/=\\"),
+    ("asdfghjkl;'", "aoeuidhtns-"),
+    ("zxcvbnm,./", ";qjkxbmwvz"),
+];
+
+fn map_character(layout: Layout, ch: char) -> Option<(i32, u32, bool)> {
+    for (physical, dvorak) in LAYOUT_ROWS {
+        let output = match layout {
+            Layout::UsQwerty => physical,
+            Layout::UsDvorak => dvorak,
+        };
+        for (key, base) in physical.chars().zip(output.chars()) {
+            let code = key_code(&key.to_string())?.0;
+            if ch == base {
+                return Some((code, base as u32, false));
+            }
+            if ch == shifted(base) {
+                return Some((code, base as u32, true));
+            }
+        }
+    }
+    None
+}
+
+pub fn encode_terminal_key(screen: &Screen, spec: &str, layout: Layout, explicit: bool) -> Result<Vec<u8>, RpcError> {
+    if screen.kitty_keyboard_flags() & 8 != 0 {
+        encode_report_all(screen, spec, layout, explicit)
+    } else {
+        encode(screen, spec)
+    }
+}
+
 /// Encodes one key name like `ctrl+shift+tab` for this screen.
 pub fn encode(screen: &Screen, spec: &str) -> Result<Vec<u8>, RpcError> {
     let bad = || RpcError::invalid_params(format!("unknown key {spec:?} (try enter, esc, up, ctrl+c, alt+x, f5, a)"));
@@ -77,6 +201,85 @@ mod tests {
 
     fn keys(screen: &Screen, names: &[&str]) -> Vec<String> {
         names.iter().map(|n| String::from_utf8_lossy(&encode(screen, n).unwrap()).into_owned()).collect()
+    }
+
+    #[test]
+    fn report_all_keys_are_unicode_and_layout_aware() {
+        let mut screen = Screen::new(80, 24, 1 << 20);
+        screen.write(b"\x1b[>9u"); // disambiguate + report-all
+        assert_eq!(encode_report_all(&screen, "é", Layout::UsQwerty, false).unwrap(), b"\x1b[233u");
+        assert_eq!(encode_report_all(&screen, "ctrl+é", Layout::UsQwerty, false).unwrap(), b"\x1b[233;5u");
+        assert_eq!(encode_report_all(&screen, "enter", Layout::UsQwerty, false).unwrap(), b"\x1b[13u");
+        assert_eq!(encode_report_all(&screen, "tab", Layout::UsQwerty, false).unwrap(), b"\x1b[9u");
+        assert_eq!(encode_report_all(&screen, "alt+界", Layout::UsQwerty, false).unwrap(), b"\x1b[30028;3u");
+        assert_eq!(encode_report_all(&screen, "!", Layout::UsQwerty, false).unwrap(), b"\x1b[49;2u");
+        assert_eq!(encode_report_all(&screen, "a", Layout::UsDvorak, false).unwrap(), b"\x1b[97u");
+        assert_eq!(encode_report_all(&screen, "'", Layout::UsDvorak, false).unwrap(), b"\x1b[39u");
+        assert_eq!(encode_report_all(&screen, "A", Layout::UsQwerty, false).unwrap(), b"\x1b[97;2u");
+        assert_eq!(encode_report_all(&screen, "~", Layout::UsQwerty, false).unwrap(), b"\x1b[96;2u");
+        assert_eq!(encode_report_all(&screen, "~", Layout::UsQwerty, true).unwrap(), b"\x1b[126u");
+        let mut alternates = Screen::new(80, 24, 1 << 20);
+        alternates.write(b"\x1b[>13u");
+        let qwerty = encode_report_all(&alternates, "[", Layout::UsQwerty, false).unwrap();
+        let dvorak = encode_report_all(&alternates, "[", Layout::UsDvorak, false).unwrap();
+        assert_eq!(qwerty, b"\x1b[91u");
+        assert_eq!(dvorak, b"\x1b[91::45u");
+        assert_eq!(encode_report_all(&screen, "A", Layout::UsQwerty, true).unwrap(), b"\x1b[65u");
+        assert_eq!(encode_report_all(&screen, "ctrl+shift+é", Layout::UsDvorak, true).unwrap(), b"\x1b[233;6u");
+        assert_eq!(encode_report_all(&screen, "🦀", Layout::UsDvorak, false).unwrap(), b"\x1b[129408u");
+        assert_eq!(encode_report_all(&screen, "+", Layout::UsQwerty, false).unwrap(), b"\x1b[61;2u");
+        assert_eq!(encode_report_all(&screen, "ctrl++", Layout::UsQwerty, false).unwrap(), b"\x1b[61;6u");
+        assert!(encode_report_all(&screen, "ab", Layout::UsQwerty, false).is_err());
+        assert!(encode_report_all(&screen, "ctrl+", Layout::UsQwerty, false).is_err());
+        for malformed in ["+a", "ctrl++a", "ctrl+++", "++"] {
+            assert!(encode_report_all(&screen, malformed, Layout::UsQwerty, false).is_err(), "{malformed}");
+        }
+        for valid in ["+", "ctrl++", "ctrl+alt++"] {
+            assert!(encode_report_all(&screen, valid, Layout::UsQwerty, false).is_ok(), "{valid}");
+        }
+        assert_eq!(map_character(Layout::UsDvorak, 'q'), Some((43, 113, false)));
+        assert_eq!(map_character(Layout::UsDvorak, '['), Some((46, 91, false)));
+        assert_eq!(map_character(Layout::UsDvorak, '"'), Some((36, 39, true)));
+        assert_eq!(map_character(Layout::UsQwerty, '~'), Some((1, 96, true)));
+        assert_eq!(map_character(Layout::UsDvorak, '~'), Some((1, 96, true)));
+        for (physical, logical) in LAYOUT_ROWS {
+            assert_eq!(physical.chars().count(), logical.chars().count());
+        }
+        for ch in '!'..='~' {
+            assert!(map_character(Layout::UsQwerty, ch).is_some(), "QWERTY {ch:?}");
+            assert!(map_character(Layout::UsDvorak, ch).is_some(), "Dvorak {ch:?}");
+        }
+        for control in ['\0', '\n', '\t', '\u{7f}'] {
+            assert!(encode_report_all(&screen, &control.to_string(), Layout::UsQwerty, false).is_err());
+        }
+    }
+
+    #[test]
+    fn report_associated_text_matches_shifted_layout_input() {
+        let mut screen = Screen::new(80, 24, 1 << 20);
+        screen.write(b"\x1b[>25u");
+        assert_eq!(encode_report_all(&screen, "shift+a", Layout::UsQwerty, false).unwrap(), b"\x1b[97;2;65u");
+        assert_eq!(encode_report_all(&screen, "shift+1", Layout::UsQwerty, false).unwrap(), b"\x1b[49;2;33u");
+        assert_eq!(encode_report_all(&screen, "!", Layout::UsQwerty, false).unwrap(), b"\x1b[49;2;33u");
+        assert_eq!(encode_report_all(&screen, "shift+a", Layout::UsQwerty, true).unwrap(), b"\x1b[97;2;97u");
+    }
+
+    #[test]
+    fn report_all_is_the_only_mode_that_enables_unicode_keys() {
+        let mut screen = Screen::new(80, 24, 1 << 20);
+        screen.write(b"\x1b[>1u");
+        assert!(encode_terminal_key(&screen, "é", Layout::UsDvorak, false).is_err());
+        assert!(encode_terminal_key(&screen, "ctrl++", Layout::UsDvorak, false).is_err());
+        screen.write(b"\x1b[>9u");
+        assert_eq!(encode_terminal_key(&screen, "é", Layout::UsDvorak, false).unwrap(), b"\x1b[233u");
+    }
+
+    #[test]
+    fn unicode_is_rejected_by_legacy_path_even_in_ordinary_kitty_mode() {
+        let mut screen = Screen::new(80, 24, 1 << 20);
+        screen.write(b"\x1b[>1u");
+        assert!(encode(&screen, "é").is_err());
+        assert!(encode(&screen, "ctrl++").is_err());
     }
 
     #[test]

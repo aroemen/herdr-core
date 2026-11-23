@@ -54,6 +54,18 @@ dialog may be open), fix that, then send the task. Don't blindly resend.
 
 ## Wait well
 
+Sends and parent notes wait for an unfinished draft, up to 60 seconds since
+the person's last key. Set `draft_wait = 5` (seconds) in
+`~/.config/herdr-core/config.toml` (Windows: `%APPDATA%\herdr-core\config.toml`)
+to change that limit; `0` keeps only the quiet pause. Like `notes_quiet`,
+it is read for each delivery and takes precedence over the test environment
+fallback (`HC_DRAFT_MS`). Both settings take finite seconds (a negative value means 0)
+that fit in a duration. If the config is invalid, delivery uses defaults and
+logs the config error once in `core.log`. Reverse sends allow at least the
+default 60-second hold, but a parent configured above that can still outwait a
+child with a shorter limit. Sends to an added machine keep waiting while its
+line is alive.
+
 - `hc wait --children all`: until none of your children is working.
 - `hc wait --children any`: unseen news or the next update. Returns immediately if nobody is working and there's no news or message.
 - `hc wait <t>`: until that terminal stops working or exits.
@@ -65,7 +77,26 @@ ends, so end it, look at the result, then wait again if needed. A wait that
 returns with `timeout` is a check-in, not a failure. With `message`, the
 message is your next input.
 
-## Run slow things without blocking yourself
+## Send keys
+
+`hc keys <t> <keys...>` presses named keys (`enter`, `up`, `ctrl+c`) or one
+Unicode codepoint per key argument (`ctrl+é`, `alt+界`). Literal `+` and
+`ctrl++` are accepted. Character keys become layout-aware key events only when
+the program enabled Kitty report-all; other modes keep the existing key syntax
+and limits. `keyboard_layout = "us-qwerty"` (default) or `"us-dvorak"` in the
+caller's `~/.config/herdr-core/config.toml` selects character-key positions;
+other values are rejected. In Kitty report-all mode, `--explicit` sends literal
+character events without layout mapping or inferred Shift; other modes keep
+legacy behavior. Named keys stay named. Use `hc keys --help` for the syntax.
+
+## Run programs
+
+API clients that already know a terminal's pane size can pass `size: {cols, rows}`
+to `terminal.run` (both positive). It applies before the program starts. Omit it
+for the unchanged configured headless size (default 200×120); later viewers
+still resize the terminal normally. `display: {fg, bg, cursor, cell}` (as in
+`terminal.attach`) likewise answers the program's color and cell-size queries
+from its start, before any viewer attaches.
 
 Your own shell tool blocks you until a command ends: no messages, no reports.
 Run builds, test suites, deploys and CI watches in an hc terminal and wait

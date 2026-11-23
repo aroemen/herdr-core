@@ -1,0 +1,174 @@
+[tools]
+zig = "0.16.0"
+
+[tasks.build]
+description = "Build and install local herdr-core; on macOS also build for Linux x86_64"
+dir = "{{config_root}}"
+run = "mise run _build-local"
+
+[tasks.publish]
+description = "Publish the current commit as a GitHub prerelease for Mac and Linux x86_64"
+dir = "{{config_root}}"
+run = "mise run _build-local -- publish"
+
+[tasks._build-local]
+hide = true
+dir = "{{config_root}}"
+run = '''
+#!/bin/sh
+set -eu
+
+os=$(uname -s)
+if [ "${1-}" = publish ]; then
+    [ "$os" = Darwin ] || { echo 'Local publishing requires macOS.' >&2; exit 1; }
+    [ -z "$(git status --porcelain --untracked-files=normal)" ] || {
+        echo 'Commit your changes before publishing a build.' >&2; exit 1;
+    }
+    full_commit=$(git rev-parse HEAD)
+    repo=$(gh repo view "$(git remote get-url origin)" --json nameWithOwner,visibility \
+        --jq 'select(.visibility == "PUBLIC") | .nameWithOwner')
+    [ -n "$repo" ] || { echo 'The origin repository must be public for hc to fetch builds.' >&2; exit 1; }
+    gh api --silent "repos/$repo/git/commits/$full_commit" || {
+        echo 'Push the source commit to origin before publishing.' >&2; exit 1;
+    }
+fi
+
+manifest=crates/herdr-core/Cargo.toml
+lock=Cargo.lock
+backup=$(mktemp -d)
+cp "$manifest" "$backup/herdr-core.toml"
+cp "$lock" "$backup/Cargo.lock"
+cleanup() {
+    cp "$backup/herdr-core.toml" "$manifest"
+    cp "$backup/Cargo.lock" "$lock"
+    rm -rf "$backup"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+commit=$(git rev-parse --short HEAD)
+version=$(python3 - "$manifest" "$commit" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+manifest = Path(sys.argv[1])
+text = manifest.read_text()
+base = re.search(r'(?m)^version = "([^"]+)"$', text).group(1).split("+", 1)[0]
+version = f"{base}-local.g{sys.argv[2]}"
+updated, count = re.subn(
+    r'(?ms)(^\[package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*)"[^"]*"',
+    lambda match: match[1] + f'"{version}"',
+    text,
+)
+if count != 1:
+    raise SystemExit("Expected exactly one package version in crates/herdr-core/Cargo.toml")
+manifest.write_text(updated)
+print(version)
+PY
+)
+printf 'Building herdr-core %s\n' "$version"
+
+python3 - "$lock" "$commit" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+lock = Path(sys.argv[1])
+text = lock.read_text()
+pattern = r'(?ms)(^\[\[package\]\]\nname = "herdr-core"\nversion = )"([^"]+)"'
+match = re.search(pattern, text)
+if not match:
+    raise SystemExit("Expected herdr-core package in Cargo.lock")
+
+version = f"{match[2].split('+', 1)[0]}-local.g{sys.argv[2]}"
+updated, count = re.subn(pattern, lambda m: m[1] + f'"{version}"', text, count=1)
+if count != 1:
+    raise SystemExit("Expected exactly one herdr-core package in Cargo.lock")
+lock.write_text(updated)
+PY
+
+if [ "$os" = Darwin ]; then
+    target=x86_64-unknown-linux-musl
+    # The macOS archiver makes BSD archives; use GNU archives for ELF linking.
+    CC_x86_64_unknown_linux_musl="$PWD/scripts/zig-cc-cross.sh" \
+    AR_x86_64_unknown_linux_musl='zig ar --format=gnu' \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER=rust-lld \
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS='-C linker-flavor=ld.lld' \
+        nice -n 10 cargo build --locked --release --target "$target" -p herdr-core
+    printf 'Linux x86_64 binary: target/%s/release/herdr-core\n' "$target"
+fi
+
+if [ "${1-}" != publish ]; then
+    sh scripts/install-local.sh
+    exit
+fi
+
+nice -n 10 cargo build --locked --release -p herdr-core
+app="$backup/Herdr Core.app"
+cp target/release/herdr-core "$backup/herdr-core"
+sh scripts/mac-bundle "$backup/herdr-core" "$app"
+bash scripts/mac-sign "$app"
+bash scripts/mac-sign "$backup/herdr-core"
+
+out="target/local-release/$version"
+mac="herdr-core-macos-$(uname -m | sed 's/^arm64$/aarch64/').tar.gz"
+linux=herdr-core-linux-x86_64.tar.gz
+mkdir -p "$out"
+sh scripts/package "$app" "$out/$mac"
+sh scripts/package "target/$target/release/herdr-core" "$out/$linux"
+tag="local-$version"
+url="https://github.com/$repo/releases/download/$tag"
+scripts/manifest "$out" | python3 -c '
+import json, sys
+manifest = json.load(sys.stdin)
+for target in manifest["targets"].values():
+    target["url"] = sys.argv[1] + "/" + target["url"].rsplit("/", 1)[-1]
+json.dump(manifest, sys.stdout, indent=2)
+' "$url" > "$out/manifest.json"
+
+# The version-specific manifest is the entry point for hc, so publish it last.
+feed=release-feed
+refs=$(gh api "repos/$repo/git/matching-refs/heads/$feed" \
+    --jq "map(select(.ref == \"refs/heads/$feed\")) | length")
+if [ "$refs" = 0 ]; then
+    gh api --silent --method POST "repos/$repo/git/refs" -f ref="refs/heads/$feed" -f sha="$full_commit"
+fi
+gh release create "$tag" "$out/$mac" "$out/$linux" --repo "github.com/$repo" \
+    --target "$full_commit" --prerelease --latest=false --title "herdr-core $version" --notes "Local build of $full_commit."
+content=$(base64 < "$out/manifest.json" | tr -d '\n')
+if ! gh api --silent --method PUT "repos/$repo/contents/core/$version/manifest.json" \
+    -f branch="$feed" -f message="Publish herdr-core $version manifest" -f content="$content"; then
+    printf 'Prerelease uploaded, but the manifest was not published: %s/manifest.json\n' "$out" >&2
+    exit 1
+fi
+printf 'HERDR_RELEASES_URL=https://raw.githubusercontent.com/%s/%s\n' "$repo" "$feed"
+'''
+
+[tasks."sync:upstream"]
+description = "Rebase the fork's default branch onto upstream and push."
+dir = "{{config_root}}"
+env.UPSTREAM = "https://github.com/herdrdev/herdr-core.git"
+run = '''#!/usr/bin/env bash
+set -euo pipefail
+
+before=$(git rev-parse -q --verify refs/stash || true)
+git stash push --include-untracked -m "before syncing upstream"
+after=$(git rev-parse -q --verify refs/stash || true)
+stashed=false
+[[ "$after" != "$before" ]] && stashed=true
+
+git remote get-url upstream >/dev/null 2>&1 || git remote add upstream {{env.UPSTREAM}}
+git fetch origin
+git fetch upstream
+git remote set-head origin --auto
+git remote set-head upstream --auto
+origin_default=$(git symbolic-ref --short refs/remotes/origin/HEAD)
+branch=${origin_default#origin/}
+upstream_default=$(git symbolic-ref --short refs/remotes/upstream/HEAD)
+git switch "$branch"
+git rebase "$upstream_default"
+git push --force-with-lease origin "$branch"
+if $stashed; then git stash pop; fi
+'''

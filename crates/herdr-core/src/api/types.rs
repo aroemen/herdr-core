@@ -648,6 +648,13 @@ pub struct KeysParams {
     /// Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
     #[arg(required = true)]
     pub keys: Vec<String>,
+    /// With Kitty report-all, send characters literally rather than mapping them through a keyboard layout.
+    #[arg(long)]
+    #[serde(default)]
+    pub explicit: bool,
+    /// The caller's configured keyboard layout; omitted API values use us-qwerty.
+    #[arg(skip)]
+    pub layout: Option<crate::keys::Layout>,
 }
 
 #[derive(Serialize, JsonSchema)]
