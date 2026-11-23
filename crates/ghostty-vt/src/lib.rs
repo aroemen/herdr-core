@@ -60,6 +60,7 @@ mod ffi {
     pub const DATA_COLOR_BACKGROUND_DEFAULT: i32 = 23;
     pub const DATA_COLOR_CURSOR_DEFAULT: i32 = 24;
     pub const DATA_MODE: i32 = 37;
+    pub const DATA_KITTY_KEYBOARD_FLAGS: i32 = 8;
     pub const FORMAT_PLAIN: i32 = 0;
     pub const FORMAT_VT: i32 = 1;
     pub const POINT_ACTIVE: i32 = 0;
@@ -615,6 +616,12 @@ impl Terminal {
             ffi::ghostty_terminal_get(self.raw, ffi::DATA_ROWS, (&raw mut rows).cast());
         }
         (cols, rows)
+    }
+
+    pub fn kitty_keyboard_flags(&self) -> u8 {
+        let mut flags = 0u8;
+        unsafe { ffi::ghostty_terminal_get(self.raw, ffi::DATA_KITTY_KEYBOARD_FLAGS, (&raw mut flags).cast()) };
+        flags
     }
 
     pub fn alt_screen(&self) -> bool {

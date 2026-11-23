@@ -28,7 +28,8 @@ Terminals
 
 Talk to programs
   send <t> <text>             paste text and press enter
-  keys <t> <keys...>          press keys: enter, esc, up, ctrl+c
+  keys <t> <keys...>          press keys: enter, esc, up, ctrl+c, é (Kitty report-all)
+                              --explicit sends literal characters without layout mapping
   interrupt <t>               press the stop key, report what happened
   wait <t>                    wait until it stops working (--output X: until it prints X,
                               --children: your helpers). Use it instead of sleep.
@@ -516,7 +517,7 @@ Options:
 ## hc keys
 
 ```text
-Press named keys (enter, esc, up, ctrl+c, alt+x, f5, a...)
+Press named keys or Unicode characters; --explicit bypasses layout mapping in Kitty report-all mode
 
 Usage: hc keys [OPTIONS] <TERMINAL> <KEYS>...
 
@@ -525,8 +526,9 @@ Arguments:
   <KEYS>...   Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...
 
 Options:
-      --json  JSON output even in a terminal
-  -h, --help  Print help
+      --explicit  With Kitty report-all, send characters literally rather than mapping them through a keyboard layout
+      --json      JSON output even in a terminal
+  -h, --help      Print help
 ```
 
 ## hc kill

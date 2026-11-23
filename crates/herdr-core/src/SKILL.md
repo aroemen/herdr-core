@@ -57,6 +57,16 @@ failed send: it may still have arrived; read first.
 
 ## Talk, wait, and collect results
 
+`hc keys <t> <keys...>` presses named keys (`enter`, `up`, `ctrl+c`) or one
+Unicode codepoint per key argument (`ctrl+é`, `alt+界`). Literal `+` and
+`ctrl++` are accepted. Character keys become layout-aware key events only when
+the program enabled Kitty report-all; other modes keep the existing key syntax
+and limits. `keyboard_layout = "us-qwerty"` (default) or `"us-dvorak"` in the
+caller's `~/.config/herdr-core/config.toml` selects character-key positions;
+other values are rejected. In Kitty report-all mode, `--explicit` sends literal
+character events without layout mapping or inferred Shift; other modes keep
+legacy behavior. Named keys stay named. Use `hc keys --help` for the syntax.
+
 ```sh
 hc ls                              # all live terminals, not just yours
 hc get review                      # one terminal's observed state/status
@@ -120,9 +130,9 @@ it is read for each delivery and takes precedence over the test environment
 fallback (`HC_DRAFT_MS`). Both settings take finite seconds (a negative value means 0)
 that fit in a duration. If the config is invalid, delivery uses defaults and
 logs the config error once in `core.log`. Reverse sends allow at least the
-default 60-second hold, but a parent configured above that
-can still outwait a child with a shorter limit. Sends to an added machine keep
-waiting while its line is alive.
+default 60-second hold, but a parent configured above that can still outwait a
+child with a shorter limit. Sends to an added machine keep waiting while its
+line is alive.
 
 Reports arrive tagged, for example:
 

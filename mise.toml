@@ -1,0 +1,95 @@
+[tools]
+zig = "0.16.0"
+
+[tasks.build]
+description = "Build and install the current local herdr-core build"
+dir = "{{config_root}}"
+run = '''
+#!/bin/sh
+set -eu
+
+manifest=crates/herdr-core/Cargo.toml
+lock=Cargo.lock
+backup=$(mktemp -d)
+cp "$manifest" "$backup/herdr-core.toml"
+cp "$lock" "$backup/Cargo.lock"
+cleanup() {
+    cp "$backup/herdr-core.toml" "$manifest"
+    cp "$backup/Cargo.lock" "$lock"
+    rm -rf "$backup"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
+commit=$(git rev-parse --short HEAD)
+python3 - "$manifest" "$commit" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+manifest = Path(sys.argv[1])
+text = manifest.read_text()
+base = re.search(r'(?m)^version = "([^"]+)"$', text).group(1).split("+", 1)[0]
+version = f"{base}-local.g{sys.argv[2]}"
+updated, count = re.subn(
+    r'(?ms)(^\[package\]\s*\n(?:(?!^\[).)*?^version\s*=\s*)"[^"]*"',
+    lambda match: match[1] + f'"{version}"',
+    text,
+)
+if count != 1:
+    raise SystemExit("Expected exactly one package version in crates/herdr-core/Cargo.toml")
+manifest.write_text(updated)
+print(f"Installing herdr-core {version}", flush=True)
+PY
+
+python3 - "$lock" "$commit" <<'PY'
+from pathlib import Path
+import re
+import sys
+
+lock = Path(sys.argv[1])
+text = lock.read_text()
+pattern = r'(?ms)(^\[\[package\]\]\nname = "herdr-core"\nversion = )"([^"]+)"'
+match = re.search(pattern, text)
+if not match:
+    raise SystemExit("Expected herdr-core package in Cargo.lock")
+
+version = f"{match[2].split('+', 1)[0]}-local.g{sys.argv[2]}"
+updated, count = re.subn(pattern, lambda m: m[1] + f'"{version}"', text, count=1)
+if count != 1:
+    raise SystemExit("Expected exactly one herdr-core package in Cargo.lock")
+lock.write_text(updated)
+PY
+
+sh scripts/install-local.sh
+
+git restore -- Cargo.lock crates/herdr-core/Cargo.toml
+'''
+
+[tasks."sync:upstream"]
+description = "Rebase the fork's default branch onto upstream and push."
+dir = "{{config_root}}"
+env.UPSTREAM = "https://github.com/herdrdev/herdr-core.git"
+run = '''#!/usr/bin/env bash
+set -euo pipefail
+
+before=$(git rev-parse -q --verify refs/stash || true)
+git stash push --include-untracked -m "before syncing upstream"
+after=$(git rev-parse -q --verify refs/stash || true)
+stashed=false
+[[ "$after" != "$before" ]] && stashed=true
+
+git remote get-url upstream >/dev/null 2>&1 || git remote add upstream {{env.UPSTREAM}}
+git fetch origin
+git fetch upstream
+git remote set-head origin --auto
+git remote set-head upstream --auto
+origin_default=$(git symbolic-ref --short refs/remotes/origin/HEAD)
+branch=${origin_default#origin/}
+upstream_default=$(git symbolic-ref --short refs/remotes/upstream/HEAD)
+git switch "$branch"
+git rebase "$upstream_default"
+git push --force-with-lease origin "$branch"
+if $stashed; then git stash pop; fi
+'''

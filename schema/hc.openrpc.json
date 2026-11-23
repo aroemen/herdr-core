@@ -614,6 +614,13 @@
         ],
         "type": "object"
       },
+      "Layout": {
+        "enum": [
+          "us-qwerty",
+          "us-dvorak"
+        ],
+        "type": "string"
+      },
       "ListResult": {
         "properties": {
           "hidden_finished": {
@@ -3212,7 +3219,7 @@
       }
     },
     {
-      "description": "Press named keys, encoded for the program's current keyboard modes, after ~3 s of quiet. Does not wait for an unsent draft.",
+      "description": "Press named keys or Unicode characters after ~3 s of quiet. Unicode characters use layout-aware key events only when the terminal reports Kitty report-all; otherwise the legacy key syntax is unchanged. Does not wait for an unsent draft.",
       "errors": [
         {
           "code": -32000,
@@ -3271,6 +3278,16 @@
           }
         },
         {
+          "description": "With Kitty report-all, send characters literally rather than mapping them through a keyboard layout.",
+          "name": "explicit",
+          "required": false,
+          "schema": {
+            "default": false,
+            "description": "With Kitty report-all, send characters literally rather than mapping them through a keyboard layout.",
+            "type": "boolean"
+          }
+        },
+        {
           "description": "Key names: enter, esc, tab, up, ctrl+c, alt+x, f5, a, ...",
           "name": "keys",
           "required": true,
@@ -3280,6 +3297,22 @@
               "type": "string"
             },
             "type": "array"
+          }
+        },
+        {
+          "description": "The caller's configured keyboard layout; omitted API values use us-qwerty.",
+          "name": "layout",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Layout"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The caller's configured keyboard layout; omitted API values use us-qwerty."
           }
         },
         {

@@ -61,7 +61,7 @@ enum Cmd {
     Send(SendParams),
     /// Wait for your children (--children any) or one terminal; a message to you also ends it.
     Wait(WaitParams),
-    /// Press named keys (enter, esc, up, ctrl+c, alt+x, f5, a...).
+    /// Press named keys or Unicode characters; --explicit bypasses layout mapping in Kitty report-all mode.
     Keys(KeysParams),
     /// Press the stop key and report what happened.
     Interrupt(InterruptParams),
@@ -433,6 +433,7 @@ fn run(cmd: Option<Cmd>, json: bool, asked: bool) -> Result<Option<Out>, RpcErro
             Out { json: r, human }
         }
         Cmd::Keys(mut p) => {
+            p.layout = Some(crate::config::load(&paths.config)?.keyboard_layout());
             p.caller = Some(caller());
             let r = call("terminal.keys", to(&p))?;
             Out { json: r, human: "keys sent".into() }
