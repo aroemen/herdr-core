@@ -513,12 +513,18 @@ impl Core {
     }
 
     /// Named keys, after a person has paused typing.
-    pub async fn keys(&self, id: u32, names: &[String]) -> Result<(Option<String>, u64), RpcError> {
+    pub async fn keys(
+        &self,
+        id: u32,
+        names: &[String],
+        layout: crate::keys::Layout,
+        explicit: bool,
+    ) -> Result<(Option<String>, u64), RpcError> {
         self.type_in(id, quiet(), false, |st, t| {
             let screen = st.screens.get(&id).expect("live terminal has a screen");
             let mut steps = Vec::new();
             for name in names {
-                let bytes = crate::keys::encode(screen, name)?;
+                let bytes = crate::keys::encode_terminal_key(screen, name, layout, explicit)?;
                 let mut key = Gate::default();
                 key.track(&bytes);
                 steps.push(if key.draft_ended { Step::EndDraft(bytes) } else { Step::Write(bytes) });

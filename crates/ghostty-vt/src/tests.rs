@@ -1,6 +1,18 @@
 use super::*;
 
 #[test]
+fn kitty_keyboard_flags_follow_mode_push_and_pop() {
+    let mut t = Terminal::new(80, 24, 0);
+    assert_eq!(t.kitty_keyboard_flags(), 0);
+    t.write(b"\x1b[>8u\x1b[>1u");
+    assert_eq!(t.kitty_keyboard_flags(), 1);
+    t.write(b"\x1b[<1u");
+    assert_eq!(t.kitty_keyboard_flags(), 8);
+    t.write(b"\x1b[<1u");
+    assert_eq!(t.kitty_keyboard_flags(), 0);
+}
+
+#[test]
 fn continuation_restores_split_sequences_and_long_strings_resume_at_ground() {
     for prefix in [b"\x1b_Gm=1;AAAA".as_slice(), b"\x1b]2;title", b"\x1bP+q544", b"\x1b[31", b"\xf0\x9f"] {
         let mut screen = Terminal::new(80, 24, 1 << 20);

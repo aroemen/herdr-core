@@ -73,6 +73,46 @@ fn a_send_refuses_a_starting_program_that_never_settles() {
 }
 
 #[test]
+fn keys_forward_caller_layout_and_api_layout_overrides_destination_config() {
+    use common::framed::Framed;
+    let s = session();
+    let config = s.root.join("config/herdr-core/config.toml");
+    std::fs::create_dir_all(config.parent().unwrap()).unwrap();
+    std::fs::write(&config, "keyboard_layout = \"us-dvorak\"\n").unwrap();
+    let launch = |count: usize| {
+        let script = format!(
+            "stty -echo -icanon min 1 time 0; printf '\\033[>13u'; r state=idle; \\
+             dd bs=1 count={count} 2>/dev/null | od -An -tx1 | tr -d ' \\n'"
+        );
+        run(&s, &script)
+    };
+    let dvorak = launch(9);
+    wait_until("idle", || status(&s, &dvorak) == "idle");
+    s.json(&["keys", &dvorak, "["]);
+    shows(&s, &dvorak, "1b5b39313a3a343575");
+
+    let qwerty = launch(5);
+    wait_until("idle", || status(&s, &qwerty) == "idle");
+    let mut api = Framed::open(&s);
+    let result = api.call("terminal.keys", json!({"terminal": qwerty, "keys": ["["], "layout": "us-qwerty"}));
+    assert!(result["result"].is_object(), "{result}");
+    shows(&s, &qwerty, "1b5b393175");
+}
+
+#[test]
+fn keys_send_unicode_through_the_report_all_mode_to_a_real_pty() {
+    let s = session();
+    let t = run(
+        &s,
+        "stty -echo -icanon min 1 time 0; printf '\\033[>8u'; r state=idle; \\
+         dd bs=1 count=6 2>/dev/null | od -An -tx1 | tr -d ' \\n'",
+    );
+    wait_until("idle", || status(&s, &t) == "idle");
+    s.json(&["keys", &t, "é"]);
+    shows(&s, &t, "1b5b32333375");
+}
+
+#[test]
 fn send_pastes_submits_and_reports_whether_work_started() {
     let s = session();
     let agent = run(
