@@ -1,0 +1,15 @@
+{
+  "version": "0.1.23-local.g9474de5",
+  "generation": 1,
+  "notes": "herdr-core 0.1.23-local.g9474de5",
+  "targets": {
+    "linux-x86_64": {
+      "url": "https://github.com/aroemen/herdr-core/releases/download/local-0.1.23-local.g9474de5/herdr-core-linux-x86_64.tar.gz",
+      "sha256": "972136e30edba3a90eafbebe6021c2f5b22097f456a4d69f98a3c48b803bbbba"
+    },
+    "macos-aarch64": {
+      "url": "https://github.com/aroemen/herdr-core/releases/download/local-0.1.23-local.g9474de5/herdr-core-macos-aarch64.tar.gz",
+      "sha256": "d1b716fa794a8e87eb859c8b340b042e6ba21121ed92583a94cf964154be1fac"
+    }
+  }
+}
