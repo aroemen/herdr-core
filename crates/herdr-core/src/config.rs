@@ -25,6 +25,8 @@ pub struct Config {
     pub draft_wait: Option<Duration>,
     /// Initial size for terminals started without a size, `COLSxROWS` (default 200x120).
     pub headless: Option<String>,
+    /// Keyboard layout used to turn character keys into physical key events (default us-qwerty).
+    pub keyboard_layout: Option<crate::keys::Layout>,
     /// Scrollback kept per live terminal, in MB (default 5).
     pub history_mb: Option<f64>,
     /// After a kept program is lost, show its last saved screen above its replacement (default off).
@@ -70,6 +72,10 @@ impl Config {
 
     pub fn machine_timeout(&self) -> std::time::Duration {
         std::time::Duration::from_secs_f64(self.machine_timeout.filter(|s| s.is_finite() && *s > 0.0).unwrap_or(30.0))
+    }
+
+    pub fn keyboard_layout(&self) -> crate::keys::Layout {
+        self.keyboard_layout.unwrap_or_default()
     }
 
     pub fn history_bytes(&self) -> usize {
@@ -150,6 +156,14 @@ mod tests {
                 assert!(toml::from_str::<Config>(&format!("{setting} = {value}")).is_err());
             }
         }
+    }
+
+    #[test]
+    fn keyboard_layout_defaults_to_qwerty_and_rejects_unknown_values() {
+        assert_eq!(Config::default().keyboard_layout(), crate::keys::Layout::UsQwerty);
+        let c: Config = toml::from_str("keyboard_layout = 'us-dvorak'").unwrap();
+        assert_eq!(c.keyboard_layout(), crate::keys::Layout::UsDvorak);
+        assert!(toml::from_str::<Config>("keyboard_layout = 'colemak'").is_err());
     }
 
     #[test]
